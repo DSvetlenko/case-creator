@@ -1,227 +1,221 @@
-/* CASE MACHINE — вся генерация локальная, из CASE_DATA. Никаких запросов наружу. */
+/* КЕЙСОИНАТОР-3000 — вся генерация локальная, из CASE_DATA. Никаких запросов наружу. */
 
 const D = CASE_DATA;
-const M = D.metrics.case_modes;
+const R = D.action_rules;
+
+/* Промпт для презентации. В датасете v2.0 его нет, поэтому держим здесь. */
+const PDF_PROMPT = `Создай 8-слайдовую презентацию-кейс по Яндекс Директу на основе текста ниже.
+Стиль: современное performance/digital-агентство, минималистично, много воздуха, крупные цифры, графики, карточки KPI.
+Слайды: 1) главный результат; 2) исходная ситуация; 3) задача; 4) что сделали; 5) рекламные механики; 6) показатели до/после; 7) динамика; 8) вывод.
+Не добавляй вымышленные факты, которых нет в исходном тексте. Не указывай название компании или клиента.
+Текст кейса:
+{{CASE}}`;
 
 /* ---------- утилиты ---------- */
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const int = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
-
-function sample(arr, n) {
-  const pool = arr.slice(), out = [];
-  for (let i = 0; i < n && pool.length; i++) out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
-  return out;
-}
-
 const fmt = n => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const r10 = n => Math.max(10, Math.round(n / 10) * 10);
+const r100 = n => Math.max(100, Math.round(n / 100) * 100);
 const r1000 = n => Math.max(1000, Math.round(n / 1000) * 1000);
+const changePct = (from, to) => Math.round(((to - from) / from) * 100);
+const signed = p => (p > 0 ? '+' : '−') + Math.abs(p) + '%';
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const dec = n => n.toFixed(1).replace('.', ',');
+
 const LEADS = ['заявку', 'заявки', 'заявок'];
 const APPEALS = ['целевое обращение', 'целевых обращения', 'целевых обращений'];
 const CLICKS = ['клик', 'клика', 'кликов'];
-const changePct = (from, to) => Math.round(((to - from) / from) * 100);
-const signed = p => (p > 0 ? '+' : '−') + Math.abs(p) + '%';
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/* Формулировка срока: "за 3 недели" / "в течение первого месяца" */
-function timeframe() {
-  const t = pick(D.metrics.timeframes);
-  return /^(за |в течение)/.test(t) ? t : 'за ' + t;
+function plural(n, forms) {
+  const n10 = n % 10, n100 = n % 100;
+  if (n10 === 1 && n100 !== 11) return forms[0];
+  if (n10 >= 2 && n10 <= 4 && (n100 < 10 || n100 >= 20)) return forms[1];
+  return forms[2];
 }
 
-/* Базовая связка «заявки + стоимость заявки», от которой считается всё остальное */
-function baseNumbers() {
-  for (let i = 0; i < 40; i++) {
-    const budget = pick(M.cpl_down.budget_rub);
-    const leads = pick(M.cpl_down.leads);
-    const cpl = r10(budget / leads);
-    if (cpl >= 700 && cpl <= 9000) return { leads, cpl };
-  }
-  return { leads: 34, cpl: 3500 };
+/* ---------- бизнес: тип → подтип → ниша ---------- */
+function pickBusiness() {
+  const typeId = pick(Object.keys(D.business_types));
+  const type = D.business_types[typeId];
+  const subId = pick(Object.keys(type.subtypes));
+  const sub = type.subtypes[subId];
+  return { typeId, typeLabel: type.label, subLabel: sub.label, niche: pick(sub.niches) };
 }
 
-/* ---------- расчёт результата под каждый тип кейса ---------- */
-/* Правило: бюджет = заявки × стоимость заявки. Все проценты пересчитываются
-   из финальных округлённых чисел, а не берутся из датасета «как есть». */
+/* Масштаб цифр зависит от типа бизнеса: у B2B заявок меньше, а стоят они дороже */
+const SCALE = {
+  b2b: { leads: [12, 60], cpl: [2500, 14000] },
+  b2c_services: { leads: [25, 130], cpl: [800, 4500] },
+  ecommerce: { leads: [70, 420], cpl: [250, 1500] }
+};
+
+function baseNumbers(typeId) {
+  const s = SCALE[typeId] || SCALE.b2c_services;
+  return { leads: int(s.leads[0], s.leads[1]), cpl: r10(int(s.cpl[0], s.cpl[1])) };
+}
+
+/* ---------- действия по правилам action_rules ---------- */
+function categoryOf(action) {
+  if (R.site_actions.includes(action)) return 'site';
+  if (R.analytics_actions.includes(action)) return 'analytics';
+  return null;
+}
+
+const PREFERRED = {
+  b2b: R.b2b_preferred,
+  ecommerce: R.ecommerce_preferred,
+  b2c_services: R.b2c_local_preferred
+};
+
+function pickActions(typeId) {
+  const preferred = PREFERRED[typeId] || [];
+  const first = preferred.length && Math.random() < 0.7 ? pick(preferred) : pick(D.actions);
+  const cat = categoryOf(first);
+  const rest = D.actions.filter(a => {
+    if (!R.allow_same_action_twice && a === first) return false;
+    if (!R.allow_same_action_category_twice && cat && categoryOf(a) === cat) return false;
+    return true;
+  });
+  return [first, pick(rest)].slice(0, R.pick_count);
+}
+
+/* ---------- результат: один из result_types по правилам генерации ---------- */
 
 const RESULTS = {
-  cpl_down() {
-    const b = baseNumbers(), tf = timeframe();
-    const cplBefore = b.cpl;
-    const cplAfter = r10(cplBefore * (1 + pick(M.cpl_down.cpl_change_pct) / 100));
-    const budget = b.leads * cplAfter;
-    return `Стоимость заявки на старте — ${fmt(cplBefore)} ₽. ${cap(tf)} её удалось снизить до ${fmt(cplAfter)} ₽, ` +
-      `это ${signed(changePct(cplBefore, cplAfter))} к исходному значению. При бюджете ${fmt(budget)} ₽ в месяц ` +
-      `это ${b.leads} ${plural(b.leads, APPEALS)}.`;
-  },
-
-  leads_up() {
-    const b = baseNumbers(), tf = timeframe();
-    const before = pick(M.leads_up.leads_before);
-    const after = Math.round(before * (1 + pick(M.leads_up.growth_pct) / 100));
-    const budget = before * b.cpl;
-    const cplAfter = r10(budget / after);
-    return `Количество заявок выросло с ${before} до ${after} в месяц — ${signed(changePct(before, after))} ${tf}. ` +
-      `Бюджет остался прежним, ${fmt(budget)} ₽, поэтому стоимость заявки снизилась с ${fmt(b.cpl)} до ${fmt(cplAfter)} ₽ ` +
-      `(${signed(changePct(b.cpl, cplAfter))}).`;
-  },
-
-  scale() {
-    const b = baseNumbers(), tf = timeframe();
+  /* CPL_after ниже CPL_before на 20–65% */
+  cpl_decrease(b, tf) {
+    const drop = int(20, 65);
+    const cplAfter = r10(b.cpl * (1 - drop / 100));
+    const leadsAfter = Math.round(b.leads * (1 + int(0, 25) / 100));
     const budgetBefore = b.leads * b.cpl;
-    const budgetAfter = r1000(budgetBefore * (1 + pick(M.scale.budget_growth_pct) / 100));
-    const leadsAfter = Math.round(b.leads * (1 + pick(M.scale.leads_growth_pct) / 100));
-    const cplAfter = r10(budgetAfter / leadsAfter);
-    return `Бюджет увеличили с ${fmt(budgetBefore)} до ${fmt(budgetAfter)} ₽ (${signed(changePct(budgetBefore, budgetAfter))}), ` +
-      `а количество заявок за это время выросло с ${b.leads} до ${leadsAfter} (${signed(changePct(b.leads, leadsAfter))}) ${tf}. ` +
-      `Стоимость заявки при этом изменилась с ${fmt(b.cpl)} до ${fmt(cplAfter)} ₽ (${signed(changePct(b.cpl, cplAfter))}).`;
+    const budgetAfter = leadsAfter * cplAfter;
+    return `Стоимость заявки снизилась с ${fmt(b.cpl)} до ${fmt(cplAfter)} ₽ — ` +
+      `${signed(changePct(b.cpl, cplAfter))} ${tf}. Заявок при этом стало ${leadsAfter} вместо ${b.leads}, ` +
+      `а бюджет изменился с ${fmt(budgetBefore)} до ${fmt(budgetAfter)} ₽.`;
   },
 
-  audit() { return auditLike('Аудит'); },
-  restart() { return auditLike('Перезапуск'); },
-
-  complex() {
-    const b = baseNumbers(), tf = timeframe();
-    const leadsAfter = Math.round(b.leads * (1 + pick(M.complex.leads_growth_pct) / 100));
-    const cplAfter = r10(b.cpl * (1 + pick(M.complex.cpl_change_pct) / 100));
-    const before = b.leads * b.cpl, after = leadsAfter * cplAfter;
-    return `Изменения дали эффект по всей воронке сразу: заявок стало ${leadsAfter} вместо ${b.leads} ` +
-      `(${signed(changePct(b.leads, leadsAfter))}), стоимость заявки — ${fmt(cplAfter)} ₽ вместо ${fmt(b.cpl)} ₽ ` +
-      `(${signed(changePct(b.cpl, cplAfter))}). Бюджет ${tf} изменился с ${fmt(before)} до ${fmt(after)} ₽ ` +
-      `(${signed(changePct(before, after))}).`;
+  /* рост заявок 25–180% */
+  leads_increase(b, tf) {
+    const after = Math.round(b.leads * (1 + int(25, 180) / 100));
+    const budget = b.leads * b.cpl;
+    const cplAfter = r10(budget / after);
+    return `Количество заявок выросло с ${b.leads} до ${after} — ${signed(changePct(b.leads, after))} ${tf}. ` +
+      `Бюджет остался на прежнем уровне, ${fmt(budget)} ₽, поэтому стоимость заявки снизилась ` +
+      `с ${fmt(b.cpl)} до ${fmt(cplAfter)} ₽ (${signed(changePct(b.cpl, cplAfter))}).`;
   },
 
-  conversion() {
-    const b = baseNumbers(), tf = timeframe();
-    const cvBefore = pick(M.conversion.conversion_before_pct);
-    let cvAfter = pick(M.conversion.conversion_after_pct);
-    for (let i = 0; i < 10 && cvAfter <= cvBefore; i++) cvAfter = pick(M.conversion.conversion_after_pct);
-    if (cvAfter <= cvBefore) cvAfter = +(cvBefore + 1.3).toFixed(1);
-
+  /* конверсия 1,5–4,0% на старте и выше после */
+  conversion_increase(b, tf) {
+    const cvBefore = int(15, 40) / 10;
+    const cvAfter = Math.min(9, +(cvBefore * (1 + int(30, 110) / 100)).toFixed(1));
     const clicks = Math.round(b.leads / (cvBefore / 100));
     const leadsAfter = Math.round(clicks * cvAfter / 100);
     const budget = b.leads * b.cpl;
     const cpc = Math.round(budget / clicks);
     const cplAfter = r10(budget / leadsAfter);
-    const cv1 = (b.leads / clicks * 100).toFixed(1).replace('.', ',');
-    const cv2 = (leadsAfter / clicks * 100).toFixed(1).replace('.', ',');
-
-    return `Конверсия из клика в заявку выросла с ${cv1}% до ${cv2}% ${tf}. На том же объёме трафика — ` +
-      `${fmt(clicks)} ${plural(clicks, CLICKS)} по ${fmt(cpc)} ₽ — заявок стало ${leadsAfter} вместо ${b.leads}, ` +
-      `а стоимость заявки снизилась с ${fmt(b.cpl)} до ${fmt(cplAfter)} ₽ (${signed(changePct(b.cpl, cplAfter))}).`;
+    return `Конверсия из клика в заявку выросла с ${dec(b.leads / clicks * 100)}% ` +
+      `до ${dec(leadsAfter / clicks * 100)}% ${tf}. На том же объёме трафика — ${fmt(clicks)} ` +
+      `${plural(clicks, CLICKS)} по ${fmt(cpc)} ₽ — заявок стало ${leadsAfter} вместо ${b.leads}, ` +
+      `а стоимость заявки снизилась с ${fmt(b.cpl)} до ${fmt(cplAfter)} ₽ ` +
+      `(${signed(changePct(b.cpl, cplAfter))}).`;
   },
 
-  budget() {
-    const b = baseNumbers(), tf = timeframe();
-    const i = Math.floor(Math.random() * M.budget.budget_before_rub.length);
-    const budgetBefore = M.budget.budget_before_rub[i];
-    const budgetAfter = M.budget.budget_after_rub[i];
-    const leadsBefore = Math.max(8, Math.round(budgetBefore / b.cpl));
-    const leadsAfter = Math.round(leadsBefore * (1 + pick(M.budget.leads_growth_pct) / 100));
-    const cplBefore = r10(budgetBefore / leadsBefore);
+  /* бюджет +10–60%, заявки растут быстрее или сопоставимо */
+  budget_scale(b, tf) {
+    const budgetGrowth = int(10, 60);
+    const leadsGrowth = budgetGrowth + int(0, 70);
+    const budgetBefore = b.leads * b.cpl;
+    const budgetAfter = r1000(budgetBefore * (1 + budgetGrowth / 100));
+    const leadsAfter = Math.round(b.leads * (1 + leadsGrowth / 100));
     const cplAfter = r10(budgetAfter / leadsAfter);
-    return `Бюджет вырос всего на ${Math.abs(changePct(budgetBefore, budgetAfter))}% — с ${fmt(budgetBefore)} ` +
-      `до ${fmt(budgetAfter)} ₽. Количество заявок за это время выросло с ${leadsBefore} до ${leadsAfter} ` +
-      `(${signed(changePct(leadsBefore, leadsAfter))}) ${tf}, стоимость заявки снизилась с ${fmt(cplBefore)} ` +
-      `до ${fmt(cplAfter)} ₽ (${signed(changePct(cplBefore, cplAfter))}).`;
+    return `Бюджет увеличили с ${fmt(budgetBefore)} до ${fmt(budgetAfter)} ₽ ` +
+      `(${signed(changePct(budgetBefore, budgetAfter))}), а заявок ${tf} стало ${leadsAfter} вместо ` +
+      `${b.leads} (${signed(changePct(b.leads, leadsAfter))}). Стоимость заявки изменилась ` +
+      `с ${fmt(b.cpl)} до ${fmt(cplAfter)} ₽ (${signed(changePct(b.cpl, cplAfter))}).`;
   },
 
-  zero() {
-    const b = baseNumbers(), tf = timeframe();
-    const day = pick(M.zero.first_result_days);
-    const leads = pick(M.zero.leads);
-    const budget = leads * b.cpl;
-    return `Первые обращения пришли на ${day}-й день после запуска. ${cap(tf)} получили ${leads} ${plural(leads, LEADS)} ` +
-      `при бюджете ${fmt(budget)} ₽ — это ${fmt(b.cpl)} ₽ за заявку. Базовая связка кампаний и аналитики работает.`;
-  },
+  /* реалистичный KPI и выход на него */
+  stable_kpi(b, tf) {
+    const kind = pick(['cpl', 'leads', 'drr']);
 
-  kpi() {
-    const b = baseNumbers(), tf = timeframe();
-    const kpi = pick(M.kpi.kpi_values);
-    const money = kpi.match(/до ([\d\s]+) ₽/);
-    const count = kpi.match(/не менее (\d+)/);
-    const drr = kpi.match(/ДРР до (\d+)%/);
-
-    if (money) {
-      const limit = +money[1].replace(/\s/g, '');
-      const cpl = r10(limit * (int(80, 94) / 100));
-      const leads = b.leads;
-      return `Согласованный KPI — ${kpi}. ${cap(tf)} вышли на ${fmt(cpl)} ₽ за заявку при ${leads} ${plural(leads, ['обращении', 'обращениях', 'обращениях'])} ` +
-        `и бюджете ${fmt(leads * cpl)} ₽ — это на ${Math.abs(changePct(limit, cpl))}% ниже границы KPI.`;
+    if (kind === 'cpl') {
+      const limit = r100(b.cpl * 0.75);
+      const fact = r10(limit * (int(78, 95) / 100));
+      return `Согласованный KPI — до ${fmt(limit)} ₽ за заявку. ${cap(tf)} вышли на ${fmt(fact)} ₽ ` +
+        `при ${b.leads} ${plural(b.leads, APPEALS)} и бюджете ${fmt(b.leads * fact)} ₽ — ` +
+        `это на ${Math.abs(changePct(limit, fact))}% ниже границы KPI.`;
     }
-    if (count) {
-      const min = +count[1];
-      const leads = min + int(3, 14);
-      return `Согласованный KPI — ${kpi}. ${cap(tf)} получили ${leads} ${plural(leads, LEADS)} при бюджете ${fmt(leads * b.cpl)} ₽ ` +
-        `и стоимости ${fmt(b.cpl)} ₽ за обращение. План перевыполнен на ${Math.round((leads - min) / min * 100)}%.`;
+    if (kind === 'leads') {
+      const target = Math.max(5, Math.round(b.leads * 0.85 / 5) * 5);
+      const fact = target + int(3, 18);
+      return `Согласованный KPI — не менее ${target} ${plural(target, LEADS)} в месяц. ${cap(tf)} ` +
+        `получили ${fact} ${plural(fact, LEADS)} при стоимости ${fmt(b.cpl)} ₽ и бюджете ` +
+        `${fmt(fact * b.cpl)} ₽. План перевыполнен на ${Math.round((fact - target) / target * 100)}%.`;
     }
-    const limit = drr ? +drr[1] : 20;
+    const limit = pick([15, 20, 25, 30]);
     const fact = limit - int(2, 6);
     const budget = b.leads * b.cpl;
-    const revenue = r1000(budget / (fact / 100));
-    return `Согласованный KPI — ${kpi}. ${cap(tf)} фактический ДРР составил ${fact}%: бюджет ${fmt(budget)} ₽ ` +
-      `при выручке ${fmt(revenue)} ₽ и ${b.leads} ${plural(b.leads, ['заявке', 'заявках', 'заявках'])}.`;
+    return `Согласованный KPI — ДРР до ${limit}%. ${cap(tf)} фактический ДРР составил ${fact}%: ` +
+      `бюджет ${fmt(budget)} ₽ при выручке ${fmt(r1000(budget / (fact / 100)))} ₽ ` +
+      `и ${b.leads} ${plural(b.leads, ['заявке', 'заявках', 'заявках'])}.`;
+  },
+
+  /* первые 8–45 заявок за 7–21 день */
+  first_leads(b, tf) {
+    const days = int(7, 21);
+    const leads = int(8, 45);
+    const budget = leads * b.cpl;
+    return `Первые обращения пришли на ${days}-й день после запуска. ${cap(tf)} получили ${leads} ` +
+      `${plural(leads, LEADS)} при бюджете ${fmt(budget)} ₽ — это ${fmt(b.cpl)} ₽ за заявку. ` +
+      `Базовая связка кампаний и аналитики работает.`;
   }
 };
-
-function auditLike(word) {
-  const b = baseNumbers(), tf = timeframe();
-  const leadsAfter = Math.round(b.leads * (1 + pick(M.audit.leads_growth_pct) / 100));
-  const cplAfter = r10(b.cpl * (1 + pick(M.audit.cpl_change_pct) / 100));
-  const budgetBefore = b.leads * b.cpl, budgetAfter = leadsAfter * cplAfter;
-  return `${word} дал измеримый эффект ${tf}: стоимость заявки снизилась с ${fmt(b.cpl)} до ${fmt(cplAfter)} ₽ ` +
-    `(${signed(changePct(b.cpl, cplAfter))}), количество заявок выросло с ${b.leads} до ${leadsAfter} ` +
-    `(${signed(changePct(b.leads, leadsAfter))}). Бюджет изменился с ${fmt(budgetBefore)} до ${fmt(budgetAfter)} ₽ ` +
-    `(${signed(changePct(budgetBefore, budgetAfter))}).`;
-}
-
-const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
 /* ---------- сборка кейса ---------- */
 
 /* Скрытый маркер: одна фраза выбирается один раз и повторяется во всех кейсах */
-const EGG = pick(D.easter_egg.phrases);
-let eggCount = 0;
+const EGG = pick(D.easter_egg_endings);
 
 function buildCase() {
-  const type = pick(D.case_types);               // выбран до запуска, отдельным колесом не показывается
-  const segment = pick(D.segments);
-  const niche = pick(D.niches);
-  const problem = pick(D.problems);
-  const acts = sample(D.actions, 3);
-
-  const needAudit = /аудит/.test(acts[0]);
-  const joinerPool = D.action_joiners.filter(j => needAudit || j !== 'После аудита');
-  const joiners = sample(joinerPool, 2);
-
-  const endings = D.endings.filter(e => e !== EGG);
-  const ending = pick(endings);
-  const result = RESULTS[type.id]();
+  const caseType = pick(D.case_types);          // выбран до запуска, отдельным колесом не показывается
+  const biz = pickBusiness();
+  const base = baseNumbers(biz.typeId);
+  const tf = pick(D.timeframes);
+  const acts = pickActions(biz.typeId);
+  const resultId = pick(caseType.allowed_results);
 
   return {
-    type,
+    caseType,
     intro: pick(D.intros),
-    context: `Ниша — ${niche}, сегмент — ${segment}.`,
-    problem: `Основная проблема на старте — ${problem}.`,
+    business: `Тип бизнеса — ${biz.typeLabel}, направление — ${biz.subLabel}.`,
+    niche: `Ниша — ${biz.niche}.`,
+    problem: `Основная проблема на старте — ${pick(D.problems)}.`,
     a1: `Первым делом ${acts[0]}.`,
-    a2: `${joiners[0]} ${acts[1]}.`,
-    a3: `${joiners[1]} ${acts[2]}.`,
-    result,
-    final: `${ending}\n${EGG}\n\n${D.cta}`
+    a2: `Дополнительно ${acts[1]}.`,
+    result: RESULTS[resultId](base, tf),
+    final: `${EGG}\n\n${D.cta}`
   };
 }
 
-/* Варианты для прокрутки барабана (правдоподобный «мусор» до остановки) */
-function decoys(stage, final) {
+/* Варианты для прокрутки барабана */
+function decoys(stage) {
   switch (stage) {
     case 'intro': return D.intros;
-    case 'context': return Array.from({ length: 12 }, () => `Ниша — ${pick(D.niches)}, сегмент — ${pick(D.segments)}.`);
+    case 'business': return Array.from({ length: 12 }, () => {
+      const b = pickBusiness();
+      return `Тип бизнеса — ${b.typeLabel}, направление — ${b.subLabel}.`;
+    });
+    case 'niche': return Array.from({ length: 14 }, () => `Ниша — ${pickBusiness().niche}.`);
     case 'problem': return D.problems.map(p => `Основная проблема на старте — ${p}.`);
     case 'a1': return D.actions.map(a => `Первым делом ${a}.`);
-    case 'a2':
-    case 'a3': return D.actions.map(a => `${pick(D.action_joiners)} ${a}.`);
-    case 'result': return Array.from({ length: 8 }, () => RESULTS[pick(D.case_types).id]());
-    default: return D.endings.map(e => `${e}\n${EGG}\n\n${D.cta}`);
+    case 'a2': return D.actions.map(a => `Дополнительно ${a}.`);
+    case 'result': return Array.from({ length: 8 }, () => {
+      const b = pickBusiness();
+      return RESULTS[pick(Object.keys(D.result_types))](baseNumbers(b.typeId), pick(D.timeframes));
+    });
+    default: return D.easter_egg_endings.map(e => `${e}\n\n${D.cta}`);
   }
 }
 
@@ -231,19 +225,19 @@ const el = id => document.getElementById(id);
 const goBtn = el('go'), machine = el('machine'), reelText = el('reelText'),
   stageLabel = el('stageLabel'), barFill = el('barFill'), draft = el('draft'),
   post = el('post'), postBody = el('postBody'), controls = el('controls'),
-  pdfHint = el('pdfHint'), toast = el('toast'), eggCounter = el('eggCounter');
+  pdfHint = el('pdfHint'), toast = el('toast');
 
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const STAGES = [
   { key: 'intro', label: 'Вступление', ms: 1900 },
-  { key: 'context', label: 'Сегмент и ниша', ms: 2100 },
+  { key: 'business', label: 'Тип бизнеса', ms: 2000 },
+  { key: 'niche', label: 'Ниша', ms: 1900 },
   { key: 'problem', label: 'Проблема', ms: 2000 },
   { key: 'a1', label: 'Действие 1', ms: 1900 },
   { key: 'a2', label: 'Действие 2', ms: 1900 },
-  { key: 'a3', label: 'Доработка', ms: 1900 },
   { key: 'result', label: 'Результат', ms: 2400 },
-  { key: 'final', label: 'Финал', ms: 2200 }
+  { key: 'final', label: 'Финал', ms: 2100 }
 ];
 
 let currentPost = '';
@@ -251,14 +245,13 @@ let running = false;
 
 async function spin(stage, index, total, finalText) {
   stageLabel.textContent = `${index + 1}/${total} · ${stage.label}`;
-  const options = decoys(stage.key, finalText);
+  const options = decoys(stage.key);
   const duration = reduced ? 320 : stage.ms;
 
   reelText.classList.add('spinning');
-  reelText.classList.remove('locked');
-
   const start = performance.now();
   let delay = reduced ? 90 : 45;
+
   while (performance.now() - start < duration) {
     reelText.textContent = pick(options);
     await sleep(delay);
@@ -268,7 +261,6 @@ async function spin(stage, index, total, finalText) {
 
   reelText.classList.remove('spinning');
   reelText.textContent = finalText;
-  reelText.classList.add('locked');
   barFill.style.width = Math.round(((index + 1) / total) * 100) + '%';
 }
 
@@ -278,7 +270,6 @@ async function run() {
 
   const c = buildCase();
   goBtn.disabled = true;
-  goBtn.textContent = 'СОБИРАЕМ…';
   post.hidden = true;
   controls.hidden = true;
   pdfHint.hidden = true;
@@ -289,47 +280,33 @@ async function run() {
 
   const parts = [];
   for (let i = 0; i < STAGES.length; i++) {
-    const stage = STAGES[i];
-    await spin(stage, i, STAGES.length, c[stage.key]);
-    parts.push(c[stage.key]);
+    await spin(STAGES[i], i, STAGES.length, c[STAGES[i].key]);
+    parts.push(c[STAGES[i].key]);
     draft.textContent = assemble(parts);
     await sleep(reduced ? 40 : 150);
   }
 
   currentPost = assemble(parts);
-  eggCount++;
   postBody.textContent = currentPost;
   machine.hidden = true;
   draft.hidden = true;
   post.hidden = false;
   controls.hidden = false;
   goBtn.hidden = true;
-  updateEggCounter();
   post.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
   running = false;
 }
 
 /* Форматирование под пост в Телеграме */
 function assemble(p) {
-  const [intro, context, problem, a1, a2, a3, result, final] = p;
+  const [intro, business, niche, problem, a1, a2, result, final] = p;
   const blocks = [];
   if (intro) blocks.push(intro);
-  if (context || problem) blocks.push([context, problem].filter(Boolean).join('\n'));
-  if (a1 || a2 || a3) blocks.push([a1, a2, a3].filter(Boolean).join('\n'));
+  if (business || niche || problem) blocks.push([business, niche, problem].filter(Boolean).join('\n'));
+  if (a1 || a2) blocks.push([a1, a2].filter(Boolean).join('\n'));
   if (result) blocks.push(result);
   if (final) blocks.push(final);
   return blocks.join('\n\n');
-}
-
-function updateEggCounter() {
-  eggCounter.textContent = `Фраза «${EGG}» встретилась в ${eggCount} ${plural(eggCount, ['кейсе', 'кейсах', 'кейсах'])} подряд.`;
-}
-
-function plural(n, forms) {
-  const n10 = n % 10, n100 = n % 100;
-  if (n10 === 1 && n100 !== 11) return forms[0];
-  if (n10 >= 2 && n10 <= 4 && (n100 < 10 || n100 >= 20)) return forms[1];
-  return forms[2];
 }
 
 /* ---------- копирование ---------- */
@@ -372,8 +349,7 @@ el('copyBtn').addEventListener('click', async () => {
 });
 
 el('pdfBtn').addEventListener('click', async () => {
-  const prompt = D.pdf_prompt_template.replace('{{CASE}}', currentPost);
-  const ok = await copyText(prompt);
+  const ok = await copyText(PDF_PROMPT.replace('{{CASE}}', currentPost));
   pdfHint.hidden = !ok;
   showToast(ok ? 'Промпт для презентации скопирован' : 'Скопировать не вышло — выделите текст вручную');
 });

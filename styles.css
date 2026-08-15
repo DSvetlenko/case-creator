@@ -77,9 +77,6 @@ pre {
 
 .hint { font-size: 15px; color: #555; }
 
-footer { margin-top: 40px; font-size: 14px; color: #888; text-align: center; }
-footer p { margin: 4px 0; }
-
 .toast {
   position: fixed;
   left: 50%;
