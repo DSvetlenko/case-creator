@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>КЕЙСОИНАТОР-3000</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<h1>КЕЙСОИНАТОР-3000</h1>
+
+<button id="go" class="go">СДЕЛАТЬ КЕЙС</button>
+
+<section id="machine" hidden aria-live="polite">
+  <p class="label" id="stageLabel"></p>
+  <div class="reel"><div id="reelText"></div></div>
+  <div class="bar"><i id="barFill"></i></div>
+</section>
+
+<pre id="draft" hidden aria-live="polite"></pre>
+
+<article id="post" hidden>
+  <pre id="postBody"></pre>
+</article>
+
+<div id="controls" class="controls" hidden>
+  <button class="btn" id="copyBtn">СКОПИРОВАТЬ</button>
+  <button class="btn" id="againBtn">ЕЩЁ КЕЙС</button>
+  <button class="btn" id="pdfBtn">СДЕЛАТЬ PDF-КЕЙС</button>
+</div>
+
+<p class="hint" id="pdfHint" hidden>Промпт скопирован. Вставьте его в нейросеть, которая делает презентации.</p>
+
+<footer>
+  <p id="eggCounter"></p>
+  <p>Все кейсы вымышленные.</p>
+</footer>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
